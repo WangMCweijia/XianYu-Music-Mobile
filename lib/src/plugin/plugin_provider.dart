@@ -10,6 +10,7 @@ import '../core/application_logger.dart';
 import '../core/rust_init.dart';
 import '../core/settings.dart';
 import '../rust/api.dart' as frb;
+import 'baka_plugin_manager.dart';
 import 'plugin_engine.dart';
 import 'plugin_models.dart';
 import 'plugin_store.dart';
@@ -300,11 +301,14 @@ class PluginManager extends StateNotifier<PluginListState> {
     final source = PluginSource(
       id: id,
       name: cleanName.isNotEmpty ? cleanName : tr('未知插件'),
+      // BakaMusic 系插件（Toskysun）：一等 baka 格式，走 BakaPluginManager 专用处理
       format: resolvedLx
           ? PluginFormat.lx
           : (engine.isAnimePluginScript(trimmed)
               ? PluginFormat.anime
-              : PluginFormat.musicfree),
+              : (mAuthor.toLowerCase().contains('toskysun')
+                  ? PluginFormat.baka
+                  : PluginFormat.musicfree)),
       version: mVersion,
       author: mAuthor,
       description: mDesc,
@@ -523,7 +527,7 @@ class PluginManager extends StateNotifier<PluginListState> {
     if (!source.enabled) {
       await engine.destroy(id);
     }
-    engine.bakaManager.clearCache(id);
+    bakaManager.clearCache(id);
   }
 
   Future<void> setUpdateAvailable(String id, bool value) async {
@@ -551,7 +555,7 @@ class PluginManager extends StateNotifier<PluginListState> {
       if (!enabled) {
         await engine.destroy(s.id);
       }
-      engine.bakaManager.clearCache(s.id);
+      bakaManager.clearCache(s.id);
     }
   }
 
@@ -562,7 +566,7 @@ class PluginManager extends StateNotifier<PluginListState> {
     final list = state.sources.where((s) => s.id != id).toList();
     await engine.store.saveSources(list);
     state = state.copyWith(sources: list);
-    engine.bakaManager.clearCache(id);
+    bakaManager.clearCache(id);
   }
 
   Future<void> reorder(List<String> orderedIds) async {
@@ -612,8 +616,8 @@ class PluginManager extends StateNotifier<PluginListState> {
     state = state.copyWith(idAliases: aliases);
     // 剔旧 + 放回旧下标：新记录默认追加在末尾，不归位就会「更新即沉底」
     await restoreOrder(newSource.id, oldIndex, dropId: oldId);
-    engine.bakaManager.clearCache(oldId);
-    if (newSource.id != oldId) engine.bakaManager.clearCache(newSource.id);
+    bakaManager.clearCache(oldId);
+    if (newSource.id != oldId) bakaManager.clearCache(newSource.id);
   }
 
   /// 更新换 id 后补别名：收藏/播放队列存的旧 pluginId 仍可换算到现行插件

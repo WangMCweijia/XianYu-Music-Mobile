@@ -1818,4 +1818,9 @@ const Map<String, String> enDictManual = {
   '已删除「{name}」音源并解绑 {n} 个账号':
       'Deleted source "{name}" and unbound {n} account(s)',
   '删除失败，请重试': 'Delete failed, please retry',
+  'DTS音质': 'DTS quality',
+  'DTS 沉浸声场': 'DTS immersive soundstage',
+  '臻品全景声 916': 'Premium Atmos 916',
+  '臻品全景声 916 声道': 'Premium Atmos 916 channels',
+  '全景声916': 'Atmos 916',
 };

@@ -20,6 +20,7 @@ import '../player/media_url.dart';
 import '../player/mv_source.dart';
 import '../player/online_quality_probe.dart';
 import '../plugin/plugin_engine.dart';
+import '../plugin/plugin_dispatch.dart';
 import '../plugin/fallback_modules/registry.dart';
 import '../plugin/fallback_modules/types.dart';
 import '../plugin/plugin_models.dart';
@@ -861,7 +862,8 @@ class DownloadManager extends StateNotifier<DownloadState> {
 
   static const List<String> _qualityLadder = [
     'mgg', '128k', '192k', '320k', 'flac', 'flac24bit',
-    'hires', 'vinyl', 'dolby', 'atmos', 'atmos_plus', 'master',
+    'hires', 'vinyl', 'dolby', 'dts', 'atmos', 'atmos_plus', 'atmos_pro',
+    'master',
   ];
 
   static List<String> _qualityCandidates(
@@ -901,8 +903,9 @@ class DownloadManager extends StateNotifier<DownloadState> {
     final source = sources.where((s) => s.id == pluginId).toList();
     if (source.isEmpty) throw StateError(tr('插件未启用'));
 
-    if (isMfFormatValue(format)) {
-      return engine.getMusicFreeUrl(
+    if (usesMfSandboxValue(format)) {
+      return pluginGetMediaUrl(
+        engine,
         source.first,
         musicInfo,
         preferred: quality,

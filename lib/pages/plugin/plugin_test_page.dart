@@ -10,6 +10,7 @@ import '../../src/core/app_colors.dart';
 import '../../src/core/settings.dart';
 import '../../src/i18n/i18n.dart';
 import '../../src/plugin/plugin_catalog.dart';
+import '../../src/plugin/plugin_dispatch.dart';
 import '../../src/plugin/plugin_engine.dart';
 import '../../src/plugin/plugin_models.dart';
 import '../../src/plugin/plugin_provider.dart';
@@ -500,7 +501,7 @@ class _PluginTestPageState extends ConsumerState<PluginTestPage> {
       final idx = _items.length - 1;
       final sw2 = Stopwatch()..start();
       try {
-        final hits = source.format.isMfCompatible
+        final hits = source.format.usesMfSandbox
             ? await PluginCatalogService(engine, [source])
                 .searchMusic(source, keyword, limit: 5)
                 .timeout(const Duration(seconds: 20))
@@ -618,15 +619,14 @@ class _PluginTestPageState extends ConsumerState<PluginTestPage> {
       String? url;
       Map<String, String>? headers;
       String? actualType;
-      if (source.format.isMfCompatible) {
-        final r = await engine
-            .getMusicFreeUrl(
-              source,
-              Map<String, dynamic>.from(hit.toJson()),
-              preferred: cell.quality,
-              fallback: 'pause',
-            )
-            .timeout(const Duration(seconds: 30));
+      if (source.format.usesMfSandbox) {
+        final r = await pluginGetMediaUrl(
+          engine,
+          source,
+          Map<String, dynamic>.from(hit.toJson()),
+          preferred: cell.quality,
+          fallback: 'pause',
+        ).timeout(const Duration(seconds: 30));
         url = r?.url;
         headers = r?.headers;
         actualType = r?.quality;

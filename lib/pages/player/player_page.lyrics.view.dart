@@ -434,9 +434,23 @@ class _LyricsViewState extends ConsumerState<_LyricsView>
     if (changed) _pullRevision.value++;
   }
 
+  /// 歌词时钟允许偏离「播放器上报位置」的最大幅度。
+  ///
+  /// 歌词时钟 = 最后一次位置事件 + `_anchorWatch` 自走。两次事件之间如果音频
+  /// 慢过墙钟（缓冲卡顿、蓝牙路由重建、解码器欠载、音效改速），自走那一段就
+  /// 会**永久领先**真实进度：旧实现只在偏差 >1.2s 时才回锚，于是每次小停顿都
+  /// 攒一点领先、攒到临界才跳回去 —— 表现就是「有时歌词高亮/自动滚动跑到
+  /// 实际播放位置的后面（更靠下），过一阵又自己好了」。
+  ///
+  /// 这里压到 150ms（位置事件本身的往返延迟量级），任何方向的漂移都被即时
+  /// 吃掉，不再累积。150ms 对文字高亮不可见，也不会在逐字歌词里造成抖动：
+  /// 稳态下偏差只有几十毫秒，根本触发不到这条分支。
+  static const double _maxClockDriftSec = 0.15;
+
   void _onPositionChanged(double next) {
     final isPlaying = ref.read(playerProvider).isPlaying;
-    final jumped = (next - _displayPos).abs() > 1.2;
+    final delta = next - _displayPos;
+    final jumped = delta.abs() > 1.2;
     _anchorPos = next;
     _anchorWatch.reset();
     if (jumped) {
@@ -446,6 +460,10 @@ class _LyricsViewState extends ConsumerState<_LyricsView>
       _progress.value = next;
       _autoScrollToActiveLine(force: true);
     } else if (!isPlaying) {
+      _displayPos = next;
+      _progress.value = next;
+    } else if (delta.abs() > _maxClockDriftSec) {
+      // 亚秒级漂移：不回锚就会一直错下去，这里直接对齐真实位置。
       _displayPos = next;
       _progress.value = next;
     }
@@ -859,9 +877,15 @@ class _LyricsViewState extends ConsumerState<_LyricsView>
   ///     并且 700ms 后还会把这片模糊逐行截图烘焙进 `_blurSnapshots` 缓存，
   ///     拖动进度条后就长期糊着不恢复。
   /// 第 0 行本来就是「当前行」语义（还没唱到，但它是下一句），统一成 0。
+  ///
+  /// 偏移方向（与歌词调节弹窗文案一致）：`+` = 提前，`-` = 延后。
+  /// 判定时间 = 进度 **+** 偏移：`+300` 让第 T 行在 99.7s 就命中（提前 300ms），
+  /// `-300` 则延到 100.3s（蓝牙耳机固有延迟用这一侧）。
+  /// 旧实现写成 `pos - 偏移`，和弹窗上的「提前/延后」正好相反 ——
+  /// 用户按文案往「延后」调，歌词反而更早，怎么调都对不上。
   int _activeIndexFor(double pos) {
     if (_lines.isEmpty) return -1;
-    final curMs = ((pos - _offsetMs / 1000.0) * 1000).toInt();
+    final curMs = ((pos + _offsetMs / 1000.0) * 1000).toInt();
     return activeLineIndexFor(_lines.map((l) => l.timeMs), curMs);
   }
 
@@ -1147,7 +1171,8 @@ class _LyricsViewState extends ConsumerState<_LyricsView>
                                 for (final w in line.words)
                                   _buildKaraokeWord(
                                     w,
-                                    pos - _offsetMs / 1000.0,
+                                    // 与 _activeIndexFor 同一方向：+ 偏移 = 提前
+                                    pos + _offsetMs / 1000.0,
                                     mainFont,
                                     lyricFontFamily,
                                   ),

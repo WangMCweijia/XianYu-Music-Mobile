@@ -30,6 +30,7 @@ class SettingsStore {
       prefs.setInt('playMode', next.playMode),
       prefs.setInt('lastTab', next.lastTab),
       prefs.setBool('keepScreenOn', next.keepScreenOn),
+      prefs.setBool('lyricsKeepScreenOn', next.lyricsKeepScreenOn),
       prefs.setInt('themeMode', next.themeMode.index),
       prefs.setInt('accentColor', next.accentColor),
       prefs.setBool('showQualityBadges', next.showQualityBadges),
@@ -372,6 +373,8 @@ extension SettingsNotifierMethods on SettingsNotifier {
       _settingsStore.update((s) => s.copyWith(showRealSourceName: v));
   Future<void> setKeepScreenOn(bool v) =>
       _settingsStore.update((s) => s.copyWith(keepScreenOn: v));
+  Future<void> setLyricsKeepScreenOn(bool v) =>
+      _settingsStore.update((s) => s.copyWith(lyricsKeepScreenOn: v));
   Future<void> setEnablePredictiveBack(bool v) =>
       _settingsStore.update((s) => s.copyWith(enablePredictiveBack: v));
   Future<void> setThemeMode(ThemeModePreference m) =>

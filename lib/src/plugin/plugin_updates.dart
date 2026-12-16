@@ -110,27 +110,60 @@ class PluginUpdateService {
   static const int _subCacheTtlMs = 5 * 60 * 1000;
 
   List<({String url, String? version, String? name})> _parseSubscriptionItems(
-      String content) {
+      String content, String? subUrl) {
     try {
       final json = jsonDecode(content);
       final list = json is List
           ? json
           : (json is Map
-              ? (json['plugins'] ?? json['plugin'] ?? json['sources'])
+              ? (json['plugins'] ??
+                  json['plugin'] ??
+                  json['packages'] ??
+                  json['items'] ??
+                  json['providers'] ??
+                  json['platforms'] ??
+                  json['sources'])
               : null);
       if (list is! List) return <({String url, String? version, String? name})>[];
+      // Baka V2 订阅清单（/bakav2?key=...）：包项可能无 url 只有平台参数，
+      // 按 <订阅URL>&p=<平台> 拼出各平台包地址
+      final isBakav2Url =
+          subUrl != null && RegExp(r'/bakav2(\?|$)').hasMatch(subUrl.trim());
+      String? joinP(String p) {
+        if (subUrl == null) return null;
+        final base = subUrl.trim();
+        return '$base${base.contains('?') ? '&' : '?'}p=${Uri.encodeQueryComponent(p)}';
+      }
+
       return [
         for (final it in list)
-          if (it is Map &&
-              it['url'] is String &&
-              (it['url'] as String).trim().isNotEmpty)
-            (
-              url: (it['url'] as String).trim(),
-              version: it['version'] is String
-                  ? (it['version'] as String).trim()
-                  : null,
-              name: it['name'] is String ? it['name'] as String : null,
-            ),
+          if (it is Map)
+            if (it['url'] is String &&
+                (it['url'] as String).trim().isNotEmpty)
+              (
+                url: (it['url'] as String).trim(),
+                version: it['version'] is String
+                    ? (it['version'] as String).trim()
+                    : null,
+                name: it['name'] is String ? it['name'] as String : null,
+              )
+            else if (isBakav2Url &&
+                (it['p'] ?? it['platform'] ?? it['platformKey'] ?? it['package'])
+                    .toString()
+                    .trim()
+                    .isNotEmpty)
+              (
+                url: joinP((it['p'] ??
+                        it['platform'] ??
+                        it['platformKey'] ??
+                        it['package'])
+                    .toString()
+                    .trim())!,
+                version: it['version'] is String
+                    ? (it['version'] as String).trim()
+                    : null,
+                name: it['name'] is String ? it['name'] as String : null,
+              ),
       ];
     } catch (_) {
       return <({String url, String? version, String? name})>[];
@@ -153,7 +186,7 @@ class PluginUpdateService {
           at: DateTime.now().millisecondsSinceEpoch,
           items: content == null
               ? <({String url, String? version, String? name})>[]
-              : _parseSubscriptionItems(content),
+              : _parseSubscriptionItems(content, subUrl),
         );
       })();
       _subFetchInFlight[subUrl] = inFlight;
@@ -198,7 +231,7 @@ class PluginUpdateService {
     return false;
   }
 
-  Future<({String url, String? version, String? name, String subscriptionUrl})?>
+  Future<({String url, String? version, String? name, String subscriptionUrl, bool subscriptionIsBakav2})?>
       _findSubscriptionPlugin(String filePath, String pluginName) async {
     final subs = subscriptionsReader?.call() ?? const [];
     if (filePath.isEmpty || !filePath.startsWith('http')) return null;
@@ -212,6 +245,9 @@ class PluginUpdateService {
             version: item.version,
             name: item.name,
             subscriptionUrl: sub.url,
+            // bakav2 端点订阅的所有包项都是 baka v2 格式（订阅本身即格式声明）
+            subscriptionIsBakav2:
+                RegExp(r'/bakav2(\?|$)').hasMatch(sub.url.trim()),
           );
         }
       }
@@ -228,8 +264,13 @@ class PluginUpdateService {
     final subPlugin = await _findSubscriptionPlugin(
         source.sourceUrl, source.name);
     if (subPlugin != null && subPlugin.version != null) {
-      final hasUpdate = compareVersions(subPlugin.version!, source.version) > 0;
-      if (!hasUpdate) {
+      // bakav2 订阅 ↔ 非 baka 已装插件：mf→baka 格式迁移。版本号在两套
+      // 格式体系间不可比（服务端 v2 重置到 1.0.x，旧 mf 脚本可能更高），
+      // 直接视为有更新，不看版本号（对齐桌面端护栏豁免）
+      final formatMigrated =
+          subPlugin.subscriptionIsBakav2 && source.format != PluginFormat.baka;
+      if (!formatMigrated &&
+          compareVersions(subPlugin.version!, source.version) <= 0) {
         return PluginUpdateCheckResult(
           hasUpdate: false,
           currentVersion: source.version,
@@ -238,7 +279,9 @@ class PluginUpdateService {
         );
       }
       final newScript = await _fetchScript(subPlugin.url);
-      if (newScript != null && newScript.isNotEmpty) {
+      if (newScript != null &&
+          newScript.isNotEmpty &&
+          (!formatMigrated || engine.isBakaV2PluginScript(newScript))) {
         return PluginUpdateCheckResult(
           hasUpdate: true,
           currentVersion: source.version,
@@ -247,6 +290,7 @@ class PluginUpdateService {
           updateUrl: subPlugin.url,
         );
       }
+      // 迁移场景但拿到的不是 v2 脚本（URL 解析异常等）：落到通用路径做常规比较
     }
 
     String? updateUrl;
@@ -299,7 +343,13 @@ class PluginUpdateService {
     }
     if (newVersion.isEmpty) return null;
 
-    final hasUpdate = compareVersions(newVersion, source.version) > 0;
+    // srcUrl 直链更新同样可能发生格式迁移：新脚本是 baka v2 而已装的不是
+    final targetIsBakav2 = source.format.usesMfSandbox
+        ? engine.isBakaV2PluginScript(newScript)
+        : false;
+    final formatMigrated = targetIsBakav2 && source.format != PluginFormat.baka;
+    final hasUpdate =
+        formatMigrated || compareVersions(newVersion, source.version) > 0;
     return PluginUpdateCheckResult(
       hasUpdate: hasUpdate,
       currentVersion: source.version,

@@ -1,5 +1,5 @@
 /**
- * 应用版本号 —— 移动端唯一版本号源头（参考桌面端）。
+ * 应用版本号 —— 移动端唯一版本号源头。
  *
  * 修改版本号时只需修改此处的 APP_VERSION，
  * 然后运行 `dart run tool/sync_version.dart` 即可自动同步到：
@@ -8,4 +8,4 @@
  *
  * 前端代码需读取版本号时，统一由同步脚本写入生成，不要直接改 account_api.dart 的 appVersion。
  */
-export const APP_VERSION = '2.0.21';
+export const APP_VERSION = '2.0.22';

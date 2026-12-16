@@ -19,7 +19,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # versionCode 过渡说明：已发出的 1.0.2-beta1（旧公式）= 1000201，新公式推导
 # 1.0.2 = 1000200 反而更低会被判降级；手动抬至 1000299 保证 beta1 用户可无缝
 # 覆盖升级，且低于 1.0.3 公式值（1000300）保持单调。1.0.3 起恢复自动推导。
-version: 2.0.21+2002100
+version: 2.0.22+2002200
 
 environment:
   # 下限放宽到 3.11：Flutter-OH 3.41.10-ohos 对应 Dart 3.11（鸿蒙构建用），
@@ -125,6 +125,9 @@ dependencies:
   # 未声明 cupertino_icons 依赖（上游 bug），需在本工程补上。tree-shake 后体积≈0。
   cupertino_icons: ^1.0.8
   audio_session: ^0.1.25
+  # 屏幕常亮（歌词页歌词显示期间保持亮屏，WakelockPlus.enable/disable）。
+  # 官方支持 Android/iOS/桌面端；ohos 无实现，端上按 PlatformCaps 跳过
+  wakelock_plus: ^1.3.1
 
 # 本地 vendor 的 tencent_kit（third_party/tencent_kit）：
 # 2026-09-04 起使用官方最新 OpenSDK 3.5.19（open_sdk_3.5.19_r9483ffc7_lite.jar，

@@ -106,6 +106,11 @@ class PluginEngine {
             .hasMatch(trimmed)) {
       return true;
     }
+    // 新一代 VM 加壳混淆插件（如 ikun 等加密音源）：脚本体被 VM 字节码
+    // 完全隐藏，但头部保留明文模板常量 SCRIPT_MD5 / MUSIC_QUALITY
+    if (RegExp(r'SCRIPT_MD5|MUSIC_QUALITY\s*=').hasMatch(trimmed)) {
+      return true;
+    }
 
     // 到这里再判 MusicFree：module.exports / exports.default，或
     // 「platform: '...'」+「search = function」这组结构特征。
@@ -116,6 +121,14 @@ class PluginEngine {
 
   bool isAnimePluginScript(String script) =>
       RegExp(r"""["']animemusic\/1["']""").hasMatch(script);
+
+  /// Baka V2 插件：首行必须精确为 `// @baka-provider 2`（允许 BOM/\r）
+  bool isBakaV2PluginScript(String script) {
+    var body = script.startsWith('\uFEFF') ? script.substring(1) : script;
+    final nl = body.indexOf('\n');
+    final first = nl < 0 ? body : body.substring(0, nl);
+    return first.replaceAll('\r', '') == '// @baka-provider 2';
+  }
 
   Map<String, String> parseLxScriptInfo(String script) {
     final match = RegExp(r'^/\*[\S|\s]+?\*/').firstMatch(script);

@@ -832,6 +832,15 @@ extension _SettingsCategoryPageSections on _SettingsCategoryPageState {
             value: s?.autoResumeAfterInterruption ?? true,
             onChanged: (v) => n.setAutoResumeAfterInterruption(v),
           ),
+          if (PlatformCaps.supportsLyricsKeepAwake)
+            _switchTile(
+              context,
+              icon: Icons.brightness_high_outlined,
+              title: tr('歌词页常亮'),
+              subtitle: tr('歌词页显示期间保持屏幕常亮，避免看歌词时息屏'),
+              value: s?.lyricsKeepScreenOn ?? true,
+              onChanged: (v) => n.setLyricsKeepScreenOn(v),
+            ),
           _switchTile(
             context,
             icon: Icons.play_circle_outline,

@@ -3,6 +3,9 @@
 use super::*;
 use std::collections::HashMap;
 
+/// QQ 移动端 UA：client_search_cp / smartbox_new 均需移动端 UA。
+const TX_MOBILE_UA: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 13_2_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/13.0.3 Mobile/15E148 Safari/604.1";
+
 fn tx_string_field(item: &serde_json::Value, keys: &[&str]) -> String {
     for key in keys {
         if let Some(value) = item.get(*key) {
@@ -313,6 +316,17 @@ async fn search_tx_page(
         }
     }
 
+    // client_search_cp 当前会返回 HTTP 500（空响应）。失效时回退到
+    // smartbox_new.fcg 取歌曲 mid，再用 fcg_play_single_song 批量补全详情
+    //（时长 / 专辑 / 各档音质大小等）。smartbox 只给首页少量建议曲、不分页，
+    // 因此只在第一页尝试，后续页仍走上下的其它通道。
+    if page == 1 {
+        match search_tx_smartbox(keyword, limit).await {
+            Ok(items) if !items.is_empty() => return Ok(items),
+            _ => {}
+        }
+    }
+
     let request_data = serde_json::json!({
         "comm": {
             "ct": "24", "cv": "4747474", "v": "4747474", "tmeAppID": "qqmusic",
@@ -424,8 +438,6 @@ async fn search_tx_soso(
     page: u32,
     limit: u32,
 ) -> Result<Vec<LxSearchItem>, String> {
-    const MOBILE_UA: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 13_2_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/13.0.3 Mobile/15E148 Safari/604.1";
-
     // 注意：不能带 new_json=1，否则上游返回 code:0 但 song.list 恒为空。
     let url = format!(
         "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?ct=24&qqmusic_ver=1298\
@@ -439,7 +451,7 @@ async fn search_tx_soso(
 
     let body = http_get_json(
         &url,
-        &[("User-Agent", MOBILE_UA), ("Referer", "https://y.qq.com/")],
+        &[("User-Agent", TX_MOBILE_UA), ("Referer", "https://y.qq.com/")],
     )
     .await?;
 
@@ -452,6 +464,99 @@ async fn search_tx_soso(
     Ok(tx_pick_search_raw_list(data)
         .map(tx_handle_result)
         .unwrap_or_default())
+}
+
+/// smartbox_new.fcg 歌曲建议 → mid 列表：保持返回顺序、去重、忽略空 mid。
+fn tx_smartbox_mids(body: &serde_json::Value) -> Vec<String> {
+    if body.get("code").and_then(|v| v.as_i64()) != Some(0) {
+        return Vec::new();
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut mids = Vec::new();
+    if let Some(list) = body.pointer("/data/song/itemlist").and_then(|v| v.as_array()) {
+        for item in list {
+            let mid = item
+                .get("mid")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
+            if !mid.is_empty() && seen.insert(mid.to_string()) {
+                mids.push(mid.to_string());
+            }
+        }
+    }
+    mids
+}
+
+/// fcg_play_single_song.fcg 响应 → 歌曲详情数组（与搜索 song 条目同构）。
+fn tx_single_song_details(body: &serde_json::Value) -> Result<Vec<serde_json::Value>, String> {
+    if body.get("code").and_then(|v| v.as_i64()) != Some(0) {
+        return Err("TX smartbox detail: code != 0".to_string());
+    }
+    Ok(body
+        .get("data")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default())
+}
+
+/// 按 mid 批量拉取 QQ 歌曲详情（fcg_play_single_song 支持逗号分隔多个 songmid）。
+///
+/// 返回顺序按入参 mids 对齐：接口通常按入参顺序返回，但这里仍按 mid 重排，
+/// 缺失的曲目直接跳过，避免与 smartbox 的展示顺序错位。
+async fn tx_fetch_song_details_by_mids(
+    mids: &[String],
+) -> Result<Vec<serde_json::Value>, String> {
+    const CHUNK_SIZE: usize = 20;
+    let mut details: Vec<serde_json::Value> = Vec::new();
+    for chunk in mids.chunks(CHUNK_SIZE) {
+        let url = format!(
+            "https://c.y.qq.com/v8/fcg-bin/fcg_play_single_song.fcg?songmid={}&format=json&platform=yqq",
+            chunk.join(",")
+        );
+        let body = http_get_json(
+            &url,
+            &[("User-Agent", TX_MOBILE_UA), ("Referer", "https://y.qq.com/")],
+        )
+        .await?;
+        details.extend(tx_single_song_details(&body)?);
+    }
+    let mut by_mid: HashMap<String, serde_json::Value> = HashMap::new();
+    for item in details {
+        let mid = tx_string_field(&item, &["mid", "songmid"]);
+        if !mid.is_empty() {
+            by_mid.entry(mid).or_insert(item);
+        }
+    }
+    Ok(mids
+        .iter()
+        .filter_map(|mid| by_mid.remove(mid))
+        .collect())
+}
+
+/// QQ 搜索回退：smartbox_new.fcg 取 mid → fcg_play_single_song 批量取详情。
+async fn search_tx_smartbox(keyword: &str, limit: u32) -> Result<Vec<LxSearchItem>, String> {
+    let url = format!(
+        "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?is_xml=0&format=json&key={}\
+         &g_tk=5381&loginUin=0&hostUin=0&inCharset=utf8&outCharset=utf-8\
+         &notice=0&platform=yqq.json&needNewCode=0",
+        urlencoding::encode(keyword)
+    );
+    let body = http_get_json(
+        &url,
+        &[("User-Agent", TX_MOBILE_UA), ("Referer", "https://y.qq.com/")],
+    )
+    .await?;
+    let mids = tx_smartbox_mids(&body);
+    if mids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let details = tx_fetch_song_details_by_mids(&mids).await?;
+    let mut items = tx_handle_result(&serde_json::Value::Array(details));
+    if limit > 0 {
+        items.truncate(limit as usize);
+    }
+    Ok(items)
 }
 
 /// 生成一个类似 Date.now().toString().slice(2) 的随机 ID
@@ -697,4 +802,72 @@ fn random_tx_wid() -> String {
 /// Desktop 接口随机 searchid 尾号：5 位数字
 pub(crate) fn random_5_digits() -> u64 {
     chrono_like_random().wrapping_mul(7919).wrapping_add(104729) % 100000
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_tx_smartbox_mids_extract_dedup_and_order() {
+        let body = serde_json::json!({
+            "code": 0,
+            "data": {
+                "song": {
+                    "count": 4,
+                    "itemlist": [
+                        {"mid": "003aAYrm3GE0Ac", "name": "稻香", "singer": "周杰伦"},
+                        {"mid": "0027oMO61wWi55", "name": "发如雪", "singer": "周杰伦"},
+                        {"mid": "003aAYrm3GE0Ac", "name": "稻香", "singer": "周杰伦"},
+                        {"mid": "", "name": "空"},
+                        {"name": "无 mid"}
+                    ]
+                }
+            }
+        });
+        assert_eq!(
+            tx_smartbox_mids(&body),
+            vec!["003aAYrm3GE0Ac".to_string(), "0027oMO61wWi55".to_string()]
+        );
+        assert!(tx_smartbox_mids(&serde_json::json!({"code": -1})).is_empty());
+        assert!(tx_smartbox_mids(&serde_json::json!({"code": 0, "data": {}})).is_empty());
+    }
+
+    #[test]
+    fn test_tx_single_song_details_maps_to_search_item() {
+        // 取自 fcg_play_single_song.fcg 实际响应字段（歌曲「稻香」）
+        let body = serde_json::json!({
+            "code": 0,
+            "data": [{
+                "mid": "003aAYrm3GE0Ac",
+                "id": 449205,
+                "name": "稻香",
+                "title": "稻香",
+                "interval": 223,
+                "singer": [{"name": "周杰伦"}],
+                "album": {"mid": "000MkMni19ClKG", "name": "魔杰座"},
+                "file": {
+                    "media_mid": "002v1Zi00k4j1u",
+                    "size_128mp3": 3570000,
+                    "size_320mp3": 8920000,
+                    "size_flac": 0
+                }
+            }]
+        });
+        let details = tx_single_song_details(&body).unwrap();
+        let items = tx_handle_result(&serde_json::Value::Array(details));
+        assert_eq!(items.len(), 1);
+        let it = &items[0];
+        assert_eq!(it.songmid, "003aAYrm3GE0Ac");
+        assert_eq!(it.name, "稻香");
+        assert_eq!(it.singer, "周杰伦");
+        assert_eq!(it.album_name, "魔杰座");
+        assert_eq!(it.album_mid.as_deref(), Some("000MkMni19ClKG"));
+        assert_eq!(it.str_media_mid.as_deref(), Some("002v1Zi00k4j1u"));
+        assert_eq!(it.interval, "03:43");
+        assert_eq!(it.source, "tx");
+        let types: Vec<&str> = it.types.iter().map(|t| t.quality_type.as_str()).collect();
+        assert_eq!(types, vec!["128k", "320k"]);
+        assert!(tx_single_song_details(&serde_json::json!({"code": 500})).is_err());
+    }
 }

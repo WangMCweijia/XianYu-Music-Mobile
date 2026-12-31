@@ -42,8 +42,7 @@ bool hasNewVersion(LatestVersion latest) =>
   final dash = s.indexOf('-');
   final main = dash >= 0 ? s.substring(0, dash) : s;
   final preStr = dash >= 0 ? s.substring(dash + 1) : null;
-  final fields =
-      main.split('.').map((p) => int.tryParse(p) ?? 0).toList();
+  final fields = main.split('.').map((p) => int.tryParse(p) ?? 0).toList();
   var preNum = 0;
   if (preStr != null) {
     final m = RegExp(r'(\d+)').firstMatch(preStr);
@@ -171,13 +170,16 @@ Future<void> showUpdateDialog(BuildContext context, AppUpdateInfo info) {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(tr('最新版本：{v}', {'v': info.version}),
-                style: const TextStyle(
-                    fontSize: 15, fontWeight: FontWeight.w600)),
+            Text(
+              tr('最新版本：{v}', {'v': info.version}),
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+            ),
             if (info.notes.isNotEmpty) ...[
               const SizedBox(height: 8),
-              Text(info.notes,
-                  style: const TextStyle(fontSize: 13, height: 1.5)),
+              Text(
+                info.notes,
+                style: const TextStyle(fontSize: 13, height: 1.5),
+              ),
             ],
           ],
         ),
@@ -186,23 +188,25 @@ Future<void> showUpdateDialog(BuildContext context, AppUpdateInfo info) {
         PressableScale(
           pressScale: 0.92,
           child: TextButton(
-          onPressed: () => Navigator.pop(ctx),
-          child: Text(tr('暂不更新')),
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(tr('暂不更新')),
           ),
         ),
         PressableScale(
           pressScale: 0.92,
           child: FilledButton(
-          onPressed: () async {
-            Navigator.pop(ctx);
-            if (info.canInstallInApp) {
-              await downloadAndInstallUpdate(context, info);
-            } else if (info.serverUrl.isNotEmpty) {
-              await openExternalUrl(
-                  context, absoluteDownloadUrl(info.serverUrl));
-            }
-          },
-          child: Text(info.canInstallInApp ? tr('立即更新') : tr('去下载')),
+            onPressed: () async {
+              Navigator.pop(ctx);
+              if (info.canInstallInApp) {
+                await downloadAndInstallUpdate(context, info);
+              } else if (info.serverUrl.isNotEmpty) {
+                await openExternalUrl(
+                  context,
+                  absoluteDownloadUrl(info.serverUrl),
+                );
+              }
+            },
+            child: Text(info.canInstallInApp ? tr('立即更新') : tr('去下载')),
           ),
         ),
       ],
@@ -222,39 +226,53 @@ Future<void> downloadAndInstallUpdate(
   final progress = ValueNotifier<double?>(null);
   final status = ValueNotifier<String>(tr('正在下载更新包…'));
   BuildContext? dialogCtx;
-  unawaited(showDialog<void>(
-    context: context,
-    barrierDismissible: false,
-    builder: (ctx) {
-      dialogCtx = ctx;
-      return AlertDialog(
-        title: Text(tr('正在更新')),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ValueListenableBuilder<double?>(
-              valueListenable: progress,
-              builder: (context, value, child) =>
-                  LinearProgressIndicator(value: value),
-            ),
-            const SizedBox(height: 12),
-            ValueListenableBuilder<String>(
-              valueListenable: status,
-              builder: (context, text, child) => Text(
-                text,
-                style: const TextStyle(fontSize: 13, height: 1.5),
+  unawaited(
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        dialogCtx = ctx;
+        return AlertDialog(
+          title: Text(tr('正在更新')),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ValueListenableBuilder<double?>(
+                valueListenable: progress,
+                builder: (context, value, child) =>
+                    LinearProgressIndicator(value: value),
               ),
-            ),
-          ],
-        ),
-      );
-    },
-  ));
+              const SizedBox(height: 12),
+              ValueListenableBuilder<String>(
+                valueListenable: status,
+                builder: (context, text, child) => Text(
+                  text,
+                  style: const TextStyle(fontSize: 13, height: 1.5),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    ),
+  );
 
   try {
-    final fileName =
-        info.assetName.isNotEmpty ? info.assetName : 'xianyu-${info.version}.apk';
+    final fileName = info.assetName.isNotEmpty
+        ? info.assetName
+        : 'xianyu-${info.version}.apk';
+    // 校验和与安装包并行预取：SHA256SUMS 只有百来字节，把它的网络 RTT
+    // 藏在整包下载时间里，下载完成即可立刻校验，不再额外等一次请求。
+    Future<String?>? expectedFuture;
+    if (info.sumsUrl.isNotEmpty) {
+      expectedFuture = fetchExpectedSha256(info.sumsUrl, fileName).catchError((
+        Object e,
+      ) {
+        AppLog.warn('update', '[update] 预取 SHA256SUMS 失败：$e');
+        return null;
+      });
+    }
     // 速度用相邻两次回调的增量算（带 EMA 平滑）：整包平均速度会被开头
     // 的通道测速摊薄，看不出当下快慢
     var lastReceived = 0;
@@ -287,9 +305,9 @@ Future<void> downloadAndInstallUpdate(
         status.value = '${tr('正在下载更新包…')} $got/$all MB$speed';
       },
     );
-    if (info.sumsUrl.isNotEmpty) {
+    if (expectedFuture != null) {
       status.value = tr('正在校验安装包…');
-      final expected = await fetchExpectedSha256(info.sumsUrl, fileName);
+      final expected = await expectedFuture;
       if (expected != null && expected.isNotEmpty) {
         final actual = await sha256OfFile(file);
         if (actual != expected) {
@@ -349,7 +367,8 @@ String absoluteDownloadUrl(String url) {
   if (RegExp(r'^https?://', caseSensitive: false).hasMatch(url)) return url;
   final base = Uri.tryParse(defaultAuthBaseUrl);
   if (base == null || base.host.isEmpty) return url;
-  final origin = '${base.scheme}://${base.host}'
+  final origin =
+      '${base.scheme}://${base.host}'
       '${base.hasPort ? ':${base.port}' : ''}';
   var root = base.path;
   if (root.endsWith('/api')) {
@@ -461,21 +480,23 @@ Future<bool> showBetaUnverifiedDialog(BuildContext context) async {
       canPop: false,
       child: AlertDialog(
         title: Text(tr('无法验证内测资格')),
-        content: Text(tr('请连接网络后重试。若持续失败，请联系管理员。'),
-            style: const TextStyle(fontSize: 14, height: 1.5)),
+        content: Text(
+          tr('请连接网络后重试。若持续失败，请联系管理员。'),
+          style: const TextStyle(fontSize: 14, height: 1.5),
+        ),
         actions: [
           PressableScale(
             pressScale: 0.92,
             child: TextButton(
-            onPressed: () => SystemNavigator.pop(),
-            child: Text(tr('退出软件')),
+              onPressed: () => SystemNavigator.pop(),
+              child: Text(tr('退出软件')),
             ),
           ),
           PressableScale(
             pressScale: 0.92,
             child: FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(tr('重试')),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(tr('重试')),
             ),
           ),
         ],
@@ -501,26 +522,27 @@ Future<void> showBetaGateDialog(BuildContext context, {required bool pending}) {
       child: AlertDialog(
         title: Text(tr('内测资格提示')),
         content: Text(
-            pending
-                ? tr('该设备的内测申请正在审核中，请耐心等待管理员审核，审核结果将以反馈回复通知。')
-                : tr('当前设备未申请内测资格，无法使用内测版本。\n点击「申请资格」填写申请理由，管理员同意后即可继续使用。'),
-            style: const TextStyle(fontSize: 14, height: 1.5)),
+          pending
+              ? tr('该设备的内测申请正在审核中，请耐心等待管理员审核，审核结果将以反馈回复通知。')
+              : tr('当前设备未申请内测资格，无法使用内测版本。\n点击「申请资格」填写申请理由，管理员同意后即可继续使用。'),
+          style: const TextStyle(fontSize: 14, height: 1.5),
+        ),
         actions: [
           PressableScale(
             pressScale: 0.92,
             child: TextButton(
-            onPressed: () => SystemNavigator.pop(),
-            child: Text(tr('退出软件')),
+              onPressed: () => SystemNavigator.pop(),
+              child: Text(tr('退出软件')),
             ),
           ),
           if (!pending)
             PressableScale(
               pressScale: 0.92,
               child: FilledButton(
-              onPressed: () {
-                GoRouter.of(ctx).push('/feedback?tab=1');
-              },
-              child: Text(tr('申请资格')),
+                onPressed: () {
+                  GoRouter.of(ctx).push('/feedback?tab=1');
+                },
+                child: Text(tr('申请资格')),
               ),
             ),
         ],

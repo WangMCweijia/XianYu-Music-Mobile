@@ -54,8 +54,11 @@ void main() {
     expect(release.tag, 'v2.0.8');
     expect(release.version, '2.0.8');
     expect(release.prerelease, isFalse);
-    expect(release.apk?.name, 'xianyu-arm64.apk',
-        reason: '安卓包按 arm64 挑，避免拿到错误架构');
+    expect(
+      release.apk?.name,
+      'xianyu-arm64.apk',
+      reason: '安卓包按 arm64 挑，避免拿到错误架构',
+    );
     expect(release.sums?.url, 'https://example.com/SHA256SUMS.txt');
   });
 
@@ -92,10 +95,32 @@ void main() {
     final mirrored = apkCandidateUrls('${apkMirrorPrefixes.first}$url');
     expect(mirrored.last, '${apkMirrorPrefixes.first}$url');
     expect(
-      mirrored.any((u) => u.startsWith(apkMirrorPrefixes.first +
-          apkMirrorPrefixes.first)),
+      mirrored.any(
+        (u) => u.startsWith(apkMirrorPrefixes.first + apkMirrorPrefixes.first),
+      ),
       isFalse,
       reason: '输入已是镜像地址时不能再套一层，否则网关会 404',
     );
+  });
+
+  test('Content-Range 解析：续传起点与总长，未知总长/异常输入安全降级', () {
+    final r = parseContentRangeHeader('bytes 1048576-1572863/22632128');
+    expect(r.start, 1048576);
+    expect(r.total, 22632128);
+
+    final star = parseContentRangeHeader('bytes 0-99/*');
+    expect(star.start, 0);
+    expect(star.total, -1);
+
+    expect(parseContentRangeHeader(null).start, -1);
+    expect(parseContentRangeHeader('garbage').total, -1);
+  });
+
+  test('镜像列表包含多个候选，且每个前缀都能拼出候选地址', () {
+    expect(apkMirrorPrefixes.length, greaterThanOrEqualTo(4));
+    const url = 'https://github.com/o/r/releases/download/v1/a.apk';
+    for (final p in apkMirrorPrefixes) {
+      expect(apkCandidateUrls(url), contains('$p$url'));
+    }
   });
 }

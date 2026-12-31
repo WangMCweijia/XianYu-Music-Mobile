@@ -9,7 +9,7 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
-  String get appTitle => 'YinHu Music';
+  String get appTitle => 'XianYu Music';
 
   @override
   String get appTagline => 'Clean local & online music player';
